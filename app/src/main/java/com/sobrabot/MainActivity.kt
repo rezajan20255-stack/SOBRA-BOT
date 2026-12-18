@@ -1,4 +1,3 @@
-
 package com.sobrabot
 
 import android.app.Activity
@@ -9,108 +8,61 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.graphics.Color
+import android.widget.*
 
 class MainActivity : Activity() {
     private val requestCapture = 501
+    private lateinit var mode: Spinner
     private lateinit var status: TextView
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(28, 32, 28, 32)
-            setBackgroundColor(Color.rgb(245, 248, 246))
+            setPadding(24, 28, 24, 28)
         }
-
-        val title = TextView(this).apply {
-            text = "SOBRA BOT"
-            textSize = 28f
-            setTextColor(Color.rgb(20, 70, 42))
-            gravity = Gravity.CENTER
-        }
-
-        val info = TextView(this).apply {
-            text = "دستیار تصویری بازی\n\n۱) مجوز نمایش روی برنامه‌های دیگر را فعال کن.\n۲) دکمه شروع دسترسی تصویر را بزن.\n۳) وارد بازی شو و از دکمه شناور شروع اسکن استفاده کن.\n۴) برای پایان، توقف اسکن را بزن."
-            textSize = 16f
-            setTextColor(Color.DKGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 24, 0, 24)
-        }
-
-        status = TextView(this).apply {
-            text = "وضعیت: آماده"
-            textSize = 14f
-            setTextColor(Color.DKGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 18)
-        }
-
-        val overlay = Button(this).apply {
+        root.addView(TextView(this).apply {
+            text = "SOBRA BOT 2.0\nردیاب کارت و جفت‌یاب آزمایشی"
+            textSize = 23f; gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "تعداد کارت‌های این دور را انتخاب کن. سپس مجوزها را بده و داخل بازی اسکن را دستی شروع کن."
+            textSize = 15f; gravity = Gravity.CENTER; setPadding(0,20,0,20)
+        })
+        mode = Spinner(this)
+        mode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("۱۸ کارت","۲۴ کارت","۳۰ کارت"))
+        root.addView(mode)
+        status = TextView(this).apply { text = "وضعیت: آماده"; textSize = 14f; gravity = Gravity.CENTER; setPadding(0,18,0,18) }
+        root.addView(status)
+        root.addView(Button(this).apply {
             text = "فعال‌کردن دکمه شناور"
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    val i = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                    startActivity(i)
-                } else {
-                    status.text = "مجوز دکمه شناور فعال است"
-                }
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } else status.text = "مجوز دکمه شناور فعال است"
             }
-        }
-
-        val capture = Button(this).apply {
+        })
+        root.addView(Button(this).apply {
             text = "دادن مجوز ضبط صفحه"
             setOnClickListener {
-                val manager = getSystemService(
-                    Context.MEDIA_PROJECTION_SERVICE
-                ) as MediaProjectionManager
-
-                startActivityForResult(
-                    manager.createScreenCaptureIntent(),
-                    requestCapture
-                )
+                val m = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                startActivityForResult(m.createScreenCaptureIntent(), requestCapture)
             }
-        }
-
-        root.addView(title)
-        root.addView(info)
-        root.addView(status)
-        root.addView(overlay)
-        root.addView(capture)
-
+        })
         setContentView(root)
     }
-
-    @Deprecated("Deprecated in Android but supported for this target")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
+    @Deprecated("Deprecated")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode == requestCapture &&
-            resultCode == RESULT_OK &&
-            data != null
-        ) {
-            val service = Intent(this, CaptureService::class.java).apply {
+        if (requestCode == requestCapture && resultCode == RESULT_OK && data != null) {
+            val svc = Intent(this, CaptureService::class.java).apply {
                 action = CaptureService.ACTION_INIT
                 putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
                 putExtra(CaptureService.EXTRA_DATA, data)
+                putExtra(CaptureService.EXTRA_COUNT, when(mode.selectedItemPosition){1->24;2->30;else->18})
             }
-
-            startForegroundService(service)
-            status.text = "آماده اسکن؛ وارد بازی شو."
-        } else if (requestCode == requestCapture) {
-            status.text = "مجوز ضبط صفحه داده نشد."
-        }
+            startForegroundService(svc)
+            status.text = "آماده؛ وارد بازی شو و اسکن را شروع کن."
+        } else status.text = "مجوز ضبط صفحه لغو شد."
     }
 }

@@ -1,27 +1,14 @@
-# SOBRA BOT 1.0 — Manual Scan
+# SOBRA BOT 2.0 — Card Tracker prototype
 
-این نسخه یک نمونه‌ی یکپارچه و قابل ساخت از پروژه اندروید است.
+## What changed
+- ImageReader listener processes incoming screen frames instead of polling an empty reader.
+- Manual start/stop floating button.
+- Board sampling for 18/24/30 card counts.
+- Per-cell perceptual hash memory and green outline overlay for candidate pairs.
+- Java/Kotlin JVM target both set to 17.
 
-## امکانات فعلی
-- درخواست مجوز ضبط صفحه از اندروید
-- دکمه شناور برای شروع و توقف دستی اسکن
-- تا وقتی کاربر «شروع اسکن» را نزند، فریم‌ها ذخیره نمی‌شوند
-- ذخیره فریم‌های تغییرکرده در مسیر خصوصی برنامه:
-  `Android/data/com.sobrabot/files/Pictures/SOBRA-BOT/ManualScan`
-- ساخت APK با GitHub Actions
+## Important limitations
+This is a prototype, not a verified finished solver. The board crop and grid coordinates are estimated from the submitted 18-card video. The 24/30 layouts are generic estimates and must be calibrated against real screenshots. Simple perceptual hashes can confuse visually similar cards and may miss the same card if scaling/animation differs. It does not click cards. Test in a low-stakes game first. It saves periodic diagnostic frames in app-specific external storage under Pictures/SOBRA-BOT/Frames.
 
-## محدودیت مهم
-این نسخه هنوز تشخیص چهره/تصویر کارت‌ها، تشخیص جفت‌های مساوی و کادر سبز روی کارت‌ها را پیاده‌سازی نمی‌کند. فعلاً زیرساخت ضبط دستی و ذخیره فریم‌ها را یکپارچه می‌کند تا بتوانیم الگوریتم تشخیص را با تصاویر واقعی بازی آزمایش و دقیق کنیم. ذخیره فریم تغییرکرده به معنی تشخیص کارت نیست.
-
-## ساخت APK
-1. فایل‌های ZIP را در ریشه مخزن GitHub با گزینه Upload files بارگذاری و Commit کن.
-2. از تب Actions، گردش کار `Build SOBRA BOT APK` را اجرا کن.
-3. از بخش Artifacts فایل `SOBRA-BOT-1.0-ManualScan-APK` را دانلود کن.
-4. APK را روی گوشی نصب کن.
-
-## استفاده
-1. برنامه را باز کن.
-2. «فعال‌کردن دکمه شناور» را بزن و مجوز را فعال کن.
-3. «دادن مجوز ضبط صفحه» را بزن و اجازه ضبط را تأیید کن.
-4. وارد بازی شو.
-5. دکمه شناور «شروع اسکن» را بزن؛ برای پایان «توقف اسکن» را بزن.
+## Build
+Upload the contents of this folder to the root of the SOBRA-BOT repository (not the enclosing folder), commit, then use Actions. Download the generated artifact.
