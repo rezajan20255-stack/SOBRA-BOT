@@ -15,14 +15,10 @@ class OverlayService : Service() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = TextView(this).apply {
-            text = "SB"
-            textSize = 16f; setTextColor(0xffffffff.toInt()); setBackgroundColor(0xff2457d6.toInt())
-            gravity = Gravity.CENTER; setPadding(18, 14, 18, 14)
-            setOnClickListener {
-                text = "..."
-                startService(Intent(this@OverlayService, CaptureService::class.java).setAction(CaptureService.ACTION_CAPTURE))
-                postDelayed({ text = "SB" }, 1500)
-            }
+            text = "SCAN"
+            textSize = 13f; setTextColor(0xffffffff.toInt()); setBackgroundColor(0xff16834a.toInt())
+            gravity = Gravity.CENTER; setPadding(16, 13, 16, 13)
+            setOnClickListener { text = if (text == "SCAN") "فعال" else "SCAN" }
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

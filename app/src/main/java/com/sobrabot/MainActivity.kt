@@ -11,12 +11,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private val requestCapture = 701
+    private val requestCapture = 703
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 42, 32, 32) }
         layout.addView(TextView(this).apply {
-            text = "SOBRA BOT 0.2 — آزمایش ثبت تصویر صفحه\n\nاین نسخه با اجازه شما از صفحه بازی عکس می‌گیرد و در پوشه Pictures/SOBRA-BOT ذخیره می‌کند. هنوز تشخیص جفت کارت‌ها فعال نیست."
+            text = "SOBRA BOT 0.3 — Auto Scan آزمایشی\n\nپس از تأیید Screen Capture، نمونه‌برداری خودکار از صفحه آغاز می‌شود. برای حفظ حریم خصوصی، فقط فریم‌های تغییرکرده در فضای خصوصی برنامه ذخیره می‌شوند. هنوز تشخیص جفت کارت و علامت‌گذاری فعال نیست."
             textSize = 17f
         })
         layout.addView(Button(this).apply {
@@ -28,7 +28,7 @@ class MainActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
-            text = "۲) فعال‌کردن دسترسی تصویر صفحه"
+            text = "۲) شروع اسکن خودکار صفحه"
             setOnClickListener {
                 val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 startActivityForResult(mgr.createScreenCaptureIntent(), requestCapture)
