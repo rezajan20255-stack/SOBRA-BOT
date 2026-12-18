@@ -1,6 +1,7 @@
 package com.sobrabot
 
 import android.app.*
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -10,138 +11,239 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.os.Build
-import android.os.Environment
-import android.os.Handler
-import android.os.HandlerThread
-import android.os.IBinder
-import android.util.DisplayMetrics
+import android.os.*
+import android.provider.Settings
+import android.view.Gravity
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 class CaptureService : Service() {
+    companion object {
+        const val ACTION_INIT = "com.sobrabot.INIT"
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_DATA = "data"
+        private const val CHANNEL = "sobra_capture"
+        private const val NOTIFICATION_ID = 71
+    }
+
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
-    private lateinit var handler: Handler
-    private var previous: Bitmap? = null
-    private var lastSavedAt = 0L
+    private var overlay: LinearLayout? = null
+    private var scanButton: Button? = null
+    private var scanning = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastSample: IntArray? = null
     private var savedCount = 0
-
-    override fun onCreate() {
-        super.onCreate()
-        val thread = HandlerThread("SobraAutoScan").apply { start() }
-        handler = Handler(thread.looper)
+    private var frameBusy = false
+    private val scanTask = object : Runnable {
+        override fun run() {
+            if (scanning) {
+                captureFrame()
+                handler.postDelayed(this, 450)
+            }
+        }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val channel = "sobra_capture"
-        if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(channel, "SOBRA BOT Auto Scan", NotificationManager.IMPORTANCE_LOW))
-        }
-        val notification = if (Build.VERSION.SDK_INT >= 26)
-            Notification.Builder(this, channel).setContentTitle("SOBRA BOT Auto Scan")
-                .setContentText("اسکن خودکار صفحه فعال است").setSmallIcon(android.R.drawable.ic_menu_camera).build()
-        else Notification.Builder(this).setContentTitle("SOBRA BOT Auto Scan")
-            .setSmallIcon(android.R.drawable.ic_menu_camera).build()
-        startForeground(43, notification)
+    override fun onBind(intent: Intent?) = null
 
-        if (projection == null) {
-            val code = intent?.getIntExtra("resultCode", 0) ?: 0
-            @Suppress("DEPRECATION")
-            val data = intent?.getParcelableExtra<Intent>("projectionData")
-            if (data != null) {
-                val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                projection = mgr.getMediaProjection(code, data)
-                startReader()
-            }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_INIT) {
+            createNotificationChannel()
+            startForeground(NOTIFICATION_ID, buildNotification("آماده؛ اسکن هنوز شروع نشده"))
+            val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            val data = intent.getParcelableExtra<Intent>(EXTRA_DATA)
+            if (data != null) initializeProjection(code, data)
+            showOverlay()
         }
         return START_STICKY
     }
 
-    private fun startReader() {
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(metrics)
-        val w = metrics.widthPixels
-        val h = metrics.heightPixels
-        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
-        reader?.setOnImageAvailableListener({ r ->
-            val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                val now = System.currentTimeMillis()
-                if (now - lastSavedAt >= 350) {
-                    val frame = imageToBitmap(image)
-                    val small = Bitmap.createScaledBitmap(frame, 96, 160, true)
-                    val changed = previous == null || difference(previous!!, small) > 0.035
-                    if (changed) {
-                        saveFrame(frame)
-                        lastSavedAt = now
-                        previous?.recycle()
-                        previous = small
-                    } else small.recycle()
-                    frame.recycle()
-                }
-            } catch (_: Exception) { }
-            finally { image.close() }
-        }, handler)
-        display = projection?.createVirtualDisplay(
-            "SOBRA-BOT-auto-scan", w, h, metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader?.surface, null, handler
-        )
+    private fun initializeProjection(resultCode: Int, data: Intent) {
+        try {
+            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = mgr.getMediaProjection(resultCode, data)
+            val metrics = resources.displayMetrics
+            val width = metrics.widthPixels
+            val height = metrics.heightPixels
+            val density = metrics.densityDpi
+            reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            display = projection?.createVirtualDisplay(
+                "SOBRA-BOT", width, height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader?.surface, null, handler
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "خطا در آماده‌سازی ضبط صفحه", Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
     }
 
-    private fun imageToBitmap(image: Image): Bitmap {
-        val plane = image.planes[0]
+    private fun showOverlay() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "ابتدا مجوز نمایش روی برنامه‌های دیگر را فعال کن.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val button = Button(this).apply {
+            text = "شروع اسکن"
+            textSize = 12f
+            setPadding(8, 2, 8, 2)
+            setOnClickListener { toggleScan() }
+        }
+        scanButton = button
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(button, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        overlay = box
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                   else WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 16
+            y = 180
+        }
+        try { wm.addView(box, params) } catch (_: Exception) {}
+    }
+
+    private fun toggleScan() {
+        scanning = !scanning
+        if (scanning) {
+            savedCount = 0
+            lastSample = null
+            scanButton?.text = "توقف اسکن"
+            updateNotification("اسکن فعال است")
+            handler.post(scanTask)
+            Toast.makeText(this, "اسکن شروع شد", Toast.LENGTH_SHORT).show()
+        } else {
+            handler.removeCallbacks(scanTask)
+            scanButton?.text = "شروع اسکن"
+            updateNotification("اسکن متوقف شد؛ $savedCount تصویر ذخیره شد")
+            Toast.makeText(this, "اسکن متوقف شد", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun captureFrame() {
+        if (frameBusy) return
+        val img = try { reader?.acquireLatestImage() } catch (_: Exception) { null } ?: return
+        frameBusy = true
+        try {
+            val bitmap = imageToBitmap(img)
+            img.close()
+            if (bitmap != null) {
+                val sample = sampleBitmap(bitmap)
+                val previous = lastSample
+                if (previous == null || difference(previous, sample) > 90) {
+                    saveBitmap(bitmap)
+                    lastSample = sample
+                }
+                bitmap.recycle()
+            }
+        } catch (_: Exception) {
+            try { img.close() } catch (_: Exception) {}
+        } finally {
+            frameBusy = false
+        }
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap? {
+        val plane = image.planes.firstOrNull() ?: return null
         val buffer = plane.buffer
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
         val rowPadding = rowStride - pixelStride * image.width
-        val padded = Bitmap.createBitmap(image.width + rowPadding / pixelStride, image.height, Bitmap.Config.ARGB_8888)
+        val padded = Bitmap.createBitmap(
+            image.width + rowPadding / pixelStride, image.height, Bitmap.Config.ARGB_8888
+        )
         padded.copyPixelsFromBuffer(buffer)
-        val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+        val result = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
         padded.recycle()
-        return cropped
+        return result
     }
 
-    private fun difference(a: Bitmap, b: Bitmap): Double {
-        val w = b.width; val h = b.height
-        val aa = Bitmap.createScaledBitmap(a, w, h, true)
-        val pa = IntArray(w * h); val pb = IntArray(w * h)
-        aa.getPixels(pa, 0, w, 0, 0, w, h); b.getPixels(pb, 0, w, 0, 0, w, h)
-        var changed = 0
-        for (i in pa.indices) {
-            val dr = abs(((pa[i] shr 16) and 255) - ((pb[i] shr 16) and 255))
-            val dg = abs(((pa[i] shr 8) and 255) - ((pb[i] shr 8) and 255))
-            val db = abs((pa[i] and 255) - (pb[i] and 255))
-            if (dr + dg + db > 75) changed++
+    private fun sampleBitmap(bitmap: Bitmap): IntArray {
+        val w = 16
+        val h = 16
+        val small = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        val values = IntArray(w * h)
+        small.getPixels(values, 0, w, 0, 0, w, h)
+        small.recycle()
+        return values
+    }
+
+    private fun difference(a: IntArray, b: IntArray): Int {
+        var total = 0
+        for (i in a.indices) {
+            val ar = (a[i] shr 16) and 255
+            val ag = (a[i] shr 8) and 255
+            val ab = a[i] and 255
+            val br = (b[i] shr 16) and 255
+            val bg = (b[i] shr 8) and 255
+            val bb = b[i] and 255
+            total += abs(ar - br) + abs(ag - bg) + abs(ab - bb)
         }
-        aa.recycle()
-        return changed.toDouble() / pa.size
+        return total / a.size
     }
 
-    private fun saveFrame(bitmap: Bitmap) {
-        try {
-            val dir = File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "SOBRA-BOT/AutoScan")
-            dir.mkdirs()
-            val name = "scan-" + SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date()) + ".jpg"
-            FileOutputStream(File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 78, it) }
-            savedCount++
-        } catch (_: Exception) { }
+    private fun saveBitmap(bitmap: Bitmap) {
+        val folder = File(getExternalFilesDir(null), "Pictures/SOBRA-BOT/ManualScan")
+        if (!folder.exists()) folder.mkdirs()
+        val file = File(folder, "frame_${System.currentTimeMillis()}.jpg")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        savedCount++
+        updateNotification("اسکن فعال؛ $savedCount تصویر ذخیره شد")
+    }
+
+    private fun buildNotification(message: String): Notification {
+        val pending = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle("SOBRA BOT")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun updateNotification(message: String) {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildNotification(message))
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL, "SOBRA BOT capture", NotificationManager.IMPORTANCE_LOW)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+        }
     }
 
     override fun onDestroy() {
-        display?.release(); reader?.close(); projection?.stop(); previous?.recycle()
-        display = null; reader = null; projection = null; previous = null
+        scanning = false
+        handler.removeCallbacksAndMessages(null)
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            overlay?.let { wm.removeView(it) }
+        } catch (_: Exception) {}
+        display?.release()
+        reader?.close()
+        projection?.stop()
         super.onDestroy()
     }
-    override fun onBind(intent: Intent?): IBinder? = null
 }
